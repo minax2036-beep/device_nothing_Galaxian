@@ -41,9 +41,18 @@ jobs:
           git config --global user.email "${M1}${M2}${M3}"
           git config --global color.ui false
           
+          # リモートに存在する正確なブランチ名を自動検索
+          echo "Available branches:"
+          git ls-remote --heads "$MANIFEST_REPO"
+          ACTUAL_BRANCH=$(git ls-remote --heads "$MANIFEST_REPO" | grep -o "refs/heads/${{ github.event.inputs.fox_branch }}[^ ]*" | head -n 1 | sed 's|refs/heads/||')
+          if [ -z "$ACTUAL_BRANCH" ]; then
+            ACTUAL_BRANCH=$(git ls-remote --heads "$MANIFEST_REPO" | grep -o "refs/heads/fox_[^ ]*" | tail -n 1 | sed 's|refs/heads/||')
+          fi
+          echo "Using branch: $ACTUAL_BRANCH"
+          
           mkdir -p ~/fox_build
           cd ~/fox_build
-          repo init --depth=1 -u "$MANIFEST_REPO" -b ${{ github.event.inputs.fox_branch }}
+          repo init --depth=1 -u "$MANIFEST_REPO" -b "$ACTUAL_BRANCH"
           repo sync -c -j$(nproc --all) --force-sync --no-clone-bundle --no-tags
           ls -la ~/fox_build/build/envsetup.sh
 
@@ -74,3 +83,4 @@ jobs:
           path: |
             ~/fox_build/out/target/product/mgvi_64_64only_ww_armv82/vendor_boot.img
             ~/fox_build/out/target/product/mgvi_64_64only_ww_armv82/OrangeFox*.zip
+
