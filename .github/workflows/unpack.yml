@@ -5,7 +5,7 @@ on:
       fox_branch:
         description: 'OrangeFoxのブランチ (fox_12.1 または fox_14.1)'
         required: true
-        default: 'fox_14.1'
+        default: 'fox_12.1'
 
 jobs:
   build:
@@ -64,6 +64,15 @@ jobs:
           mkdir -p "$DT_DIR"
           cp -r device_tree_temp/* "$DT_DIR/"
           find ~/fox_build/device -name "vendorsetup.sh" -delete
+          
+          # AndroidProducts.mk を綺麗な状態で再生成（バックスラッシュ事故を防止）
+          cat << 'EOF' > "$DT_DIR/AndroidProducts.mk"
+          PRODUCT_MAKEFILES := \
+              $(LOCAL_DIR)/omni_mgvi_64_64only_ww_armv82.mk
+
+          COMMON_LUNCH_CHOICES := \
+              omni_mgvi_64_64only_ww_armv82-eng
+          EOF
 
       - name: Build OrangeFox
         run: |
@@ -72,20 +81,7 @@ jobs:
           export ALLOW_MISSING_DEPENDENCIES=true
           export FOX_BUILD_DEVICE=mgvi_64_64only_ww_armv82
           export LC_ALL=C
-          
-          # Android 14+ の新しい lunch 形式 (<product>-<release>-eng) に自動対応
-          REL_ID=$(ls build/release/build_config/*.scl 2>/dev/null | xargs -n 1 basename 2>/dev/null | sed 's/\.scl//' | grep -E '^(ap|bp|up)[0-9][a-z]$' | head -n 1)
-          if [ -n "$REL_ID" ]; then
-            LUNCH_TARGET="omni_mgvi_64_64only_ww_armv82-${REL_ID}-eng"
-          else
-            LUNCH_TARGET="omni_mgvi_64_64only_ww_armv82-eng"
-          fi
-          echo "=== Using lunch target: $LUNCH_TARGET ==="
-          
-          sed -i '/COMMON_LUNCH_CHOICES/d' device/alps/mgvi_64_64only_ww_armv82/AndroidProducts.mk
-          echo "COMMON_LUNCH_CHOICES := $LUNCH_TARGET" >> device/alps/mgvi_64_64only_ww_armv82/AndroidProducts.mk
-          
-          lunch "$LUNCH_TARGET"
+          lunch omni_mgvi_64_64only_ww_armv82-eng
           mka vendorbootimage
 
       - name: Upload Artifacts
