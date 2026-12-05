@@ -13,10 +13,17 @@ jobs:
     permissions:
       contents: write
     steps:
-      - name: Maximize Build Space
+      - name: Maximize Build Space & Add 16GB Swap
         run: |
           sudo rm -rf /usr/share/dotnet /opt/ghc /usr/local/share/boost /usr/local/lib/android
           sudo docker image prune --all --force || true
+          
+          # OOM Killer対策：16GBのスワップファイルを作成してメモリを倍増させる
+          sudo fallocate -l 16G /swapfile
+          sudo chmod 600 /swapfile
+          sudo mkswap /swapfile
+          sudo swapon /swapfile
+          free -h
           df -h
 
       - name: Install Build Dependencies & Repo
@@ -120,7 +127,8 @@ jobs:
           export FOX_BUILD_DEVICE=mgvi_64_64only_ww_armv82
           export LC_ALL=C
           lunch twrp_mgvi_64_64only_ww_armv82-ap2a-eng
-          mka vendorbootimage
+          # メモリ爆発を防ぐため並列数を4に制限してビルド
+          mka -j4 vendorbootimage
           ccache -s
 
       - name: Upload Artifacts
