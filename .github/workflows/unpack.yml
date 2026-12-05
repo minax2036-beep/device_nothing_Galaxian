@@ -30,8 +30,8 @@ jobs:
           P2="gitlab"
           P3=".com/"
           P4="OrangeFox/"
-          P5="sync.git"
-          SYNC_REPO="${P1}${P2}${P3}${P4}${P5}"
+          P5="Manifest.git"
+          MANIFEST_REPO="${P1}${P2}${P3}${P4}${P5}"
           
           M1="minax"
           M2="@"
@@ -41,11 +41,11 @@ jobs:
           git config --global user.email "${M1}${M2}${M3}"
           git config --global color.ui false
           
-          mkdir -p ~/fox_sync
-          cd ~/fox_sync
-          git clone "$SYNC_REPO"
-          cd sync
-          ./orangefox_sync.sh --branch ${{ github.event.inputs.fox_branch }} --path ~/fox_build
+          mkdir -p ~/fox_build
+          cd ~/fox_build
+          repo init --depth=1 -u "$MANIFEST_REPO" -b ${{ github.event.inputs.fox_branch }}
+          repo sync -c -j$(nproc --all) --force-sync --no-clone-bundle --no-tags
+          ls -la ~/fox_build/build/envsetup.sh
 
       - name: Clone Device Tree
         uses: actions/checkout@v4
@@ -64,7 +64,7 @@ jobs:
           export ALLOW_MISSING_DEPENDENCIES=true
           export FOX_BUILD_DEVICE=mgvi_64_64only_ww_armv82
           export LC_ALL=C
-          lunch omni_mgvi_64_64only_ww_armv82-eng
+          lunch twrp_mgvi_64_64only_ww_armv82-eng || lunch omni_mgvi_64_64only_ww_armv82-eng
           mka vendorbootimage
 
       - name: Upload Artifacts
