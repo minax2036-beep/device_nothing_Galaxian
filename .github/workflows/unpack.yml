@@ -63,7 +63,8 @@ jobs:
           DT_DIR=~/fox_build/device/alps/mgvi_64_64only_ww_armv82
           mkdir -p "$DT_DIR"
           cp -r device_tree_temp/* "$DT_DIR/"
-          rm -f "$DT_DIR/vendorsetup.sh"
+          # 他機種を含む全 vendorsetup.sh を一括削除して envsetup エラーを完全回避
+          find ~/fox_build/device -name "vendorsetup.sh" -delete
           if ! grep -q "COMMON_LUNCH_CHOICES" "$DT_DIR/AndroidProducts.mk"; then
             echo "" >> "$DT_DIR/AndroidProducts.mk"
             echo "COMMON_LUNCH_CHOICES := omni_mgvi_64_64only_ww_armv82-eng" >> "$DT_DIR/AndroidProducts.mk"
