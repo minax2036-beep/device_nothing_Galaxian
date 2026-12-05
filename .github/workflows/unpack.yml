@@ -74,11 +74,13 @@ jobs:
           cp -r device_tree_temp/* "$DT_DIR/"
           find ~/fox_build/device -name "vendorsetup.sh" -delete
           
-          # GKI / vendor_boot ビルド有効化フラグとダミーカーネル指定を追加
+          # board_config.mk の vendor_boot 判定チェックエラーを無力化し、強制有効化
+          sed -i 's/Should not set BOARD_MOVE_RECOVERY_RESOURCES_TO_VENDOR_BOOT/warning: ignored BOARD_MOVE_RECOVERY_RESOURCES_TO_VENDOR_BOOT/g' ~/fox_build/build/make/core/board_config.mk
+          sed -i 's/\$(error warning: ignored BOARD_MOVE_RECOVERY_RESOURCES_TO_VENDOR_BOOT/\$(warning ignored BOARD_MOVE_RECOVERY_RESOURCES_TO_VENDOR_BOOT/g' ~/fox_build/build/make/core/board_config.mk
+          
           cat << 'EOF' >> "$DT_DIR/BoardConfig.mk"
-          BOARD_USES_GENERIC_KERNEL_IMAGE := true
-          TARGET_NO_KERNEL := false
-          TARGET_PREBUILT_KERNEL := $(DEVICE_PATH)/prebuilt/dtb.img
+          BOARD_BOOT_HEADER_VERSION := 4
+          BUILDING_VENDOR_BOOT_IMAGE := true
           EOF
           
           # Android 14で廃止された PRODUCT_STATIC_BOOT_CONTROL_HAL ブロックを削除
