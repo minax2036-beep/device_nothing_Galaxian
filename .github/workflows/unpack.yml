@@ -27,11 +27,10 @@ jobs:
 
       - name: Install tools and Unpack vendor_boot
         run: |
-          sudo apt-get update && sudo apt-get install -y lz4 zstd cpio python3 git
-          git clone --depth 1 https://googlesource.com mkbootimg_tools
+          sudo apt-get update && sudo apt-get install -y lz4 zstd cpio python3 mkbootimg
           
           mkdir -p stock_analysis/ramdisk_extracted
-          python3 mkbootimg_tools/unpack_bootimg.py --boot_img vendor_boot.img --out stock_analysis | tee stock_analysis/header_info.txt
+          unpack_bootimg --boot_img vendor_boot.img --out stock_analysis | tee stock_analysis/header_info.txt
           
           cd stock_analysis/ramdisk_extracted
           for f in ../vendor_ramdisk*; do
