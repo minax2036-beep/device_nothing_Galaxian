@@ -74,6 +74,10 @@ jobs:
           cp -r device_tree_temp/* "$DT_DIR/"
           find ~/fox_build/device -name "vendorsetup.sh" -delete
           
+          # vendor_bootイメージをビルドするための必須フラグを追加
+          echo "" >> "$DT_DIR/BoardConfig.mk"
+          echo "BOARD_USES_VENDOR_BOOTIMAGE := true" >> "$DT_DIR/BoardConfig.mk"
+          
           # Android 14で廃止された PRODUCT_STATIC_BOOT_CONTROL_HAL ブロックを削除
           sed -i '/PRODUCT_STATIC_BOOT_CONTROL_HAL/,/libcutils/d' "$DT_DIR/device.mk"
           
