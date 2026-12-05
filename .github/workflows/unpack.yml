@@ -3,7 +3,7 @@ on:
   workflow_dispatch:
     inputs:
       fox_branch:
-        description: 'OrangeFoxのブランチ (fox_12.1 または fox_14.1)'
+        description: 'OrangeFoxのブランチ (fox_14.1)'
         required: true
         default: 'fox_14.1'
 
@@ -65,13 +65,27 @@ jobs:
           cp -r device_tree_temp/* "$DT_DIR/"
           find ~/fox_build/device -name "vendorsetup.sh" -delete
           
+          # AndroidProducts.mk をクリーンに生成
           cat << 'EOF' > "$DT_DIR/AndroidProducts.mk"
           PRODUCT_MAKEFILES := \
-              $(LOCAL_DIR)/omni_mgvi_64_64only_ww_armv82.mk
+              $(LOCAL_DIR)/twrp_mgvi_64_64only_ww_armv82.mk
 
           COMMON_LUNCH_CHOICES := \
-              omni_mgvi_64_64only_ww_armv82-ap2a-eng \
-              omni_mgvi_64_64only_ww_armv82-eng
+              twrp_mgvi_64_64only_ww_armv82-ap2a-eng
+          EOF
+
+          # fox_14.1 用の標準製品定義ファイルをクリーンに生成
+          cat << 'EOF' > "$DT_DIR/twrp_mgvi_64_64only_ww_armv82.mk"
+          $(call inherit-product, $(SRC_TARGET_DIR)/product/core_64_bit.mk)
+          $(call inherit-product, $(SRC_TARGET_DIR)/product/full_base_telephony.mk)
+          $(call inherit-product, vendor/twrp/config/common.mk)
+          $(call inherit-product, device/alps/mgvi_64_64only_ww_armv82/device.mk)
+
+          PRODUCT_DEVICE := mgvi_64_64only_ww_armv82
+          PRODUCT_NAME := twrp_mgvi_64_64only_ww_armv82
+          PRODUCT_BRAND := Nothing
+          PRODUCT_MODEL := Phone (3a) Lite
+          PRODUCT_MANUFACTURER := Nothing
           EOF
 
       - name: Build OrangeFox
@@ -81,7 +95,7 @@ jobs:
           export ALLOW_MISSING_DEPENDENCIES=true
           export FOX_BUILD_DEVICE=mgvi_64_64only_ww_armv82
           export LC_ALL=C
-          lunch omni_mgvi_64_64only_ww_armv82-ap2a-eng || lunch omni_mgvi_64_64only_ww_armv82-trunk_staging-eng || lunch omni_mgvi_64_64only_ww_armv82-eng
+          lunch twrp_mgvi_64_64only_ww_armv82-ap2a-eng
           mka vendorbootimage
 
       - name: Upload Artifacts
