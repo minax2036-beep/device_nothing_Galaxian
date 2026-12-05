@@ -41,11 +41,7 @@ jobs:
           git config --global user.email "${M1}${M2}${M3}"
           git config --global color.ui false
           
-          echo "=== Available branches ==="
           BRANCH_LIST=$(git ls-remote --heads "$MANIFEST_REPO")
-          echo "$BRANCH_LIST"
-          
-          # fox_12.1 または fox_14.1 を優先検索（古い9.0や11.0を除外）
           ACTUAL_BRANCH=$(echo "$BRANCH_LIST" | grep -o "refs/heads/${{ github.event.inputs.fox_branch }}[^ ]*" | head -n 1 | sed 's|refs/heads/||')
           if [ -z "$ACTUAL_BRANCH" ]; then
             ACTUAL_BRANCH=$(echo "$BRANCH_LIST" | grep -E "refs/heads/fox_1[2-9]" | head -n 1 | sed 's|refs/heads/||' | awk '{print $1}')
@@ -56,7 +52,6 @@ jobs:
           cd ~/fox_build
           repo init --depth=1 -u "$MANIFEST_REPO" -b "$ACTUAL_BRANCH"
           repo sync -c -j$(nproc --all) --force-sync --no-clone-bundle --no-tags
-          ls -la ~/fox_build/build/envsetup.sh
 
       - name: Clone Device Tree
         uses: actions/checkout@v4
@@ -65,8 +60,14 @@ jobs:
 
       - name: Copy Device Tree to Build Directory
         run: |
-          mkdir -p ~/fox_build/device/alps/mgvi_64_64only_ww_armv82
-          cp -r device_tree_temp/* ~/fox_build/device/alps/mgvi_64_64only_ww_armv82/
+          DT_DIR=~/fox_build/device/alps/mgvi_64_64only_ww_armv82
+          mkdir -p "$DT_DIR"
+          cp -r device_tree_temp/* "$DT_DIR/"
+          rm -f "$DT_DIR/vendorsetup.sh"
+          if ! grep -q "COMMON_LUNCH_CHOICES" "$DT_DIR/AndroidProducts.mk"; then
+            echo "" >> "$DT_DIR/AndroidProducts.mk"
+            echo "COMMON_LUNCH_CHOICES := omni_mgvi_64_64only_ww_armv82-eng" >> "$DT_DIR/AndroidProducts.mk"
+          fi
 
       - name: Build OrangeFox
         run: |
@@ -75,7 +76,7 @@ jobs:
           export ALLOW_MISSING_DEPENDENCIES=true
           export FOX_BUILD_DEVICE=mgvi_64_64only_ww_armv82
           export LC_ALL=C
-          lunch twrp_mgvi_64_64only_ww_armv82-eng || lunch omni_mgvi_64_64only_ww_armv82-eng
+          lunch omni_mgvi_64_64only_ww_armv82-eng
           mka vendorbootimage
 
       - name: Upload Artifacts
