@@ -18,11 +18,11 @@ jobs:
           sudo rm -rf /usr/share/dotnet /opt/ghc /usr/local/share/boost /usr/local/lib/android
           sudo docker image prune --all --force || true
           
-          # OOM Killer対策：16GBのスワップファイルを作成してメモリを倍増させる
-          sudo fallocate -l 16G /swapfile
-          sudo chmod 600 /swapfile
-          sudo mkswap /swapfile
-          sudo swapon /swapfile
+          # 既存の /swapfile と衝突しないよう /swapfile2 として16GBスワップを追加
+          sudo fallocate -l 16G /swapfile2
+          sudo chmod 600 /swapfile2
+          sudo mkswap /swapfile2
+          sudo swapon /swapfile2
           free -h
           df -h
 
@@ -127,7 +127,6 @@ jobs:
           export FOX_BUILD_DEVICE=mgvi_64_64only_ww_armv82
           export LC_ALL=C
           lunch twrp_mgvi_64_64only_ww_armv82-ap2a-eng
-          # メモリ爆発を防ぐため並列数を4に制限してビルド
           mka -j4 vendorbootimage
           ccache -s
 
