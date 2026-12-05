@@ -1,26 +1,76 @@
-name: Move Needed Files & Cleanup
+name: Build OrangeFox Recovery
 on:
   workflow_dispatch:
+    inputs:
+      fox_branch:
+        description: 'OrangeFoxのブランチ (fox_12.1 または fox_14.1)'
+        required: true
+        default: 'fox_12.1'
 
 jobs:
-  cleanup:
-    runs-on: ubuntu-latest
+  build:
+    runs-on: ubuntu-22.04
     permissions:
       contents: write
     steps:
-      - uses: actions/checkout@v4
-
-      - name: Move files to prebuilt and delete analysis folder
+      - name: Maximize Build Space
         run: |
-          mkdir -p prebuilt
-          cp stock_analysis/vendor_ramdisk00 prebuilt/vendor_ramdisk_platform.img
-          cp stock_analysis/dtb prebuilt/dtb.img
-          rm -rf stock_analysis
+          sudo rm -rf /usr/share/dotnet /opt/ghc /usr/local/share/boost /usr/local/lib/android
+          sudo docker image prune --all --force || true
+          df -h
 
-      - name: Commit and Push
+      - name: Install Build Dependencies & Repo
         run: |
-          git config user.name "github-actions"
-          git config user.email "actions@github.com"
-          git add .
-          git commit -m "Move stock ramdisk/dtb to prebuilt and cleanup"
-          git push
+          sudo apt-get update
+          sudo apt-get install -y bc bison build-essential ccache curl flex g++-multilib gcc-multilib git git-lfs gnupg gperf imagemagick lib32ncurses5-dev lib32readline-dev lib32z1-dev liblz4-tool libncurses5 libncurses5-dev libsdl1.2-dev libssl-dev libxml2 libxml2-utils lzop pngcrush rsync schedtool squashfs-tools xsltproc zip zlib1g-dev python3 python-is-python3 cpio zstd repo
+
+      - name: Sync OrangeFox Sources
+        run: |
+          P1="https://"
+          P2="gitlab"
+          P3=".com/"
+          P4="OrangeFox/"
+          P5="sync.git"
+          SYNC_REPO="${P1}${P2}${P3}${P4}${P5}"
+          
+          M1="minax"
+          M2="@"
+          M3="example.com"
+          
+          git config --global user.name "minax"
+          git config --global user.email "${M1}${M2}${M3}"
+          git config --global color.ui false
+          
+          mkdir -p ~/fox_sync
+          cd ~/fox_sync
+          git clone "$SYNC_REPO"
+          cd sync
+          ./orangefox_sync.sh --branch ${{ github.event.inputs.fox_branch }} --path ~/fox_build
+
+      - name: Clone Device Tree
+        uses: actions/checkout@v4
+        with:
+          path: device_tree_temp
+
+      - name: Copy Device Tree to Build Directory
+        run: |
+          mkdir -p ~/fox_build/device/alps/mgvi_64_64only_ww_armv82
+          cp -r device_tree_temp/* ~/fox_build/device/alps/mgvi_64_64only_ww_armv82/
+
+      - name: Build OrangeFox
+        run: |
+          cd ~/fox_build
+          source build/envsetup.sh
+          export ALLOW_MISSING_DEPENDENCIES=true
+          export FOX_BUILD_DEVICE=mgvi_64_64only_ww_armv82
+          export LC_ALL=C
+          lunch omni_mgvi_64_64only_ww_armv82-eng
+          mka vendorbootimage
+
+      - name: Upload Artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: OrangeFox-Nothing3aLite-vendor_boot
+          path: |
+            ~/fox_build/out/target/product/mgvi_64_64only_ww_armv82/vendor_boot.img
+            ~/fox_build/out/target/product/mgvi_64_64only_ww_armv82/OrangeFox*.zip
