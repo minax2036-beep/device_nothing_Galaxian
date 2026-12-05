@@ -41,14 +41,16 @@ jobs:
           git config --global user.email "${M1}${M2}${M3}"
           git config --global color.ui false
           
-          # リモートに存在する正確なブランチ名を自動検索
-          echo "Available branches:"
-          git ls-remote --heads "$MANIFEST_REPO"
-          ACTUAL_BRANCH=$(git ls-remote --heads "$MANIFEST_REPO" | grep -o "refs/heads/${{ github.event.inputs.fox_branch }}[^ ]*" | head -n 1 | sed 's|refs/heads/||')
+          echo "=== Available branches ==="
+          BRANCH_LIST=$(git ls-remote --heads "$MANIFEST_REPO")
+          echo "$BRANCH_LIST"
+          
+          # fox_12.1 または fox_14.1 を優先検索（古い9.0や11.0を除外）
+          ACTUAL_BRANCH=$(echo "$BRANCH_LIST" | grep -o "refs/heads/${{ github.event.inputs.fox_branch }}[^ ]*" | head -n 1 | sed 's|refs/heads/||')
           if [ -z "$ACTUAL_BRANCH" ]; then
-            ACTUAL_BRANCH=$(git ls-remote --heads "$MANIFEST_REPO" | grep -o "refs/heads/fox_[^ ]*" | tail -n 1 | sed 's|refs/heads/||')
+            ACTUAL_BRANCH=$(echo "$BRANCH_LIST" | grep -E "refs/heads/fox_1[2-9]" | head -n 1 | sed 's|refs/heads/||' | awk '{print $1}')
           fi
-          echo "Using branch: $ACTUAL_BRANCH"
+          echo "=== Selected branch: $ACTUAL_BRANCH ==="
           
           mkdir -p ~/fox_build
           cd ~/fox_build
@@ -83,4 +85,3 @@ jobs:
           path: |
             ~/fox_build/out/target/product/mgvi_64_64only_ww_armv82/vendor_boot.img
             ~/fox_build/out/target/product/mgvi_64_64only_ww_armv82/OrangeFox*.zip
-
