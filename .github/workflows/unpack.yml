@@ -1,51 +1,26 @@
-name: Analyze Stock vendor_boot
+name: Move Needed Files & Cleanup
 on:
   workflow_dispatch:
-    inputs:
-      download_url:
-        description: '直ダウンロードURL (GitHub Releasesを使う場合は空欄でOK)'
-        required: false
-        default: ''
 
 jobs:
-  analyze:
+  cleanup:
     runs-on: ubuntu-latest
     permissions:
       contents: write
     steps:
       - uses: actions/checkout@v4
 
-      - name: Get Stock vendor_boot
-        env:
-          GH_TOKEN: ${{ github.token }}
+      - name: Move files to prebuilt and delete analysis folder
         run: |
-          if [ -n "${{ github.event.inputs.download_url }}" ]; then
-            curl -L "${{ github.event.inputs.download_url }}" -o vendor_boot.img
-          else
-            gh release download --pattern "vendor_boot.img"
-          fi
+          mkdir -p prebuilt
+          cp stock_analysis/vendor_ramdisk00 prebuilt/vendor_ramdisk_platform.img
+          cp stock_analysis/dtb prebuilt/dtb.img
+          rm -rf stock_analysis
 
-      - name: Install tools and Unpack vendor_boot
-        run: |
-          sudo apt-get update && sudo apt-get install -y lz4 zstd cpio python3 mkbootimg
-          
-          mkdir -p stock_analysis/ramdisk_extracted
-          unpack_bootimg --boot_img vendor_boot.img --out stock_analysis | tee stock_analysis/header_info.txt
-          
-          cd stock_analysis/ramdisk_extracted
-          for f in ../vendor_ramdisk*; do
-            echo "=== Extracting $f ===" >> ../ramdisk_files.txt
-            mkdir -p "part_$(basename $f)"
-            cd "part_$(basename $f)"
-            (lz4 -dc "../$f" || zstd -dc "../$f" || gzip -dc "../$f" || cat "../$f") 2>/dev/null | cpio -idmv 2>/dev/null || true
-            find . >> ../../ramdisk_files.txt
-            cd ..
-          done
-
-      - name: Commit Analysis Results
+      - name: Commit and Push
         run: |
           git config user.name "github-actions"
           git config user.email "actions@github.com"
-          git add stock_analysis
-          git commit -m "Add stock vendor_boot analysis"
+          git add .
+          git commit -m "Move stock ramdisk/dtb to prebuilt and cleanup"
           git push
