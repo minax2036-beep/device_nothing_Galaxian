@@ -1,0 +1,70 @@
+name: Repack Perfect vendor_boot
+on:
+  workflow_dispatch:
+    inputs:
+      stock_url:
+        description: '純正vendor_boot.imgのURL (Releasesを使う場合は空欄)'
+        required: false
+        default: ''
+      built_url:
+        description: 'ビルドしたvendor_boot.imgのURL (Releasesを使う場合は空欄)'
+        required: false
+        default: ''
+
+jobs:
+  repack:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Download Stock and Built vendor_boot
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if [ -n "${{ github.event.inputs.stock_url }}" ]; then
+            curl -L "${{ github.event.inputs.stock_url }}" -o stock_vendor_boot.img
+          else
+            gh release download --pattern "stock_vendor_boot.img" -O stock_vendor_boot.img
+          fi
+          
+          if [ -n "${{ github.event.inputs.built_url }}" ]; then
+            curl -L "${{ github.event.inputs.built_url }}" -o built_vendor_boot.img
+          else
+            gh release download --pattern "vendor_boot.img" -O built_vendor_boot.img
+          fi
+
+      - name: Repack with Exact Stock Header & Table
+        run: |
+          sudo apt-get update && sudo apt-get install -y mkbootimg
+          mkdir -p stock_unpacked built_unpacked final_out
+          
+          unpack_bootimg --boot_img stock_vendor_boot.img --out stock_unpacked
+          unpack_bootimg --boot_img built_vendor_boot.img --out built_unpacked
+          
+          # 純正の ramdisk00 (33.5MB, type 0x1) と ビルドした recovery (11.7MB, type 0x2) を純正と同じ順・同じアドレスで結合
+          mkbootimg \
+            --header_version 4 \
+            --pagesize 0x00001000 \
+            --base 0x3fff8000 \
+            --kernel_offset 0x00008000 \
+            --ramdisk_offset 0x26f08000 \
+            --tags_offset 0x07c88000 \
+            --dtb_offset 0x07c88000 \
+            --dtb stock_unpacked/dtb \
+            --vendor_cmdline "bootopt=64S3,32N2,64N2 log_buf_len=1M ignore_loglevel printk.devkmsg=on" \
+            --ramdisk_type PLATFORM \
+            --ramdisk_name "" \
+            --vendor_ramdisk_fragment stock_unpacked/vendor_ramdisk00 \
+            --ramdisk_type RECOVERY \
+            --ramdisk_name "recovery" \
+            --vendor_ramdisk_fragment built_unpacked/vendor_ramdisk01 \
+            --vendor_boot final_out/perfect_vendor_boot.img
+            
+          echo "=== VERIFYING FINAL PERFECT VENDOR_BOOT ==="
+          unpack_bootimg --boot_img final_out/perfect_vendor_boot.img --out final_verify
+
+      - name: Upload Perfect vendor_boot
+        uses: actions/upload-artifact@v4
+        with:
+          name: Perfect-OrangeFox-Nothing3aLite
+          path: final_out/perfect_vendor_boot.img
