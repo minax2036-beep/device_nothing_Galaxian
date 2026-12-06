@@ -1,4 +1,4 @@
-name: Hybrid Stock+OrangeFox Repack
+name: Hybrid Stock+OrangeFox Repack (True Merge)
 on:
   workflow_dispatch:
     inputs:
@@ -33,34 +33,40 @@ jobs:
             gh release download --pattern "vendor_boot.img" -O built_vendor_boot.img
           fi
 
-      - name: Build Hybrid Recovery Ramdisk & Repack
+      - name: True Merge Stock Ramdisk + OrangeFox Binary
         run: |
           sudo apt-get update && sudo apt-get install -y mkbootimg lz4 zstd gzip cpio python3 git
-          mkdir -p stock_unpacked built_unpacked built_fs hybrid_overlay final_out
+          mkdir -p stock_unpacked built_unpacked stock_fs built_fs final_out
           
           unpack_bootimg --boot_img stock_vendor_boot.img --out stock_unpacked
           unpack_bootimg --boot_img built_vendor_boot.img --out built_unpacked
           
-          # ビルドしたOrangeFoxの2階を展開して、OrangeFox本体とUIテーマ・独自バイナリだけを取り出す
+          # 1. 純正の2階を展開（本物のinit.recovery.mt6878.rcとrecovery.fstabが入っている！）
+          cd stock_fs
+          (lz4 -dc ../stock_unpacked/vendor_ramdisk01 || gzip -dc ../stock_unpacked/vendor_ramdisk01 || zstd -dc ../stock_unpacked/vendor_ramdisk01) 2>/dev/null | cpio -idmv
+          cd ..
+          
+          # 2. ビルドしたOrangeFoxの2階を展開
           cd built_fs
           (gzip -dc ../built_unpacked/vendor_ramdisk01 || lz4 -dc ../built_unpacked/vendor_ramdisk01 || zstd -dc ../built_unpacked/vendor_ramdisk01) 2>/dev/null | cpio -idmv
           cd ..
           
-          mkdir -p hybrid_overlay/system/bin hybrid_overlay/system/lib64 hybrid_overlay/sbin
-          # OrangeFox のリカバリバイナリとテーマ(twres)・magiskboot等を抽出（純正initとfstabは絶対に壊さない！）
-          cp -af built_fs/system/bin/recovery hybrid_overlay/system/bin/ 2>/dev/null || true
-          cp -af built_fs/twres hybrid_overlay/ 2>/dev/null || true
-          cp -af built_fs/FFiles hybrid_overlay/ 2>/dev/null || true
-          cp -af built_fs/sbin/* hybrid_overlay/sbin/ 2>/dev/null || true
-          cp -an built_fs/system/lib64/* hybrid_overlay/system/lib64/ 2>/dev/null || true
+          # 3. 純正の土台の上に、OrangeFoxの本体とUIテーマ・独自ライブラリだけを強制上書き！
+          # （純正の init, init.recovery.mt6878.rc, recovery.fstab, libfmt.so 等は絶対に上書きしない！）
+          rm -f stock_fs/system/bin/recovery
+          cp -af built_fs/system/bin/recovery stock_fs/system/bin/recovery
+          cp -af built_fs/twres stock_fs/ 2>/dev/null || true
+          cp -af built_fs/FFiles stock_fs/ 2>/dev/null || true
+          mkdir -p stock_fs/sbin stock_fs/system/lib64
+          cp -an built_fs/sbin/* stock_fs/sbin/ 2>/dev/null || true
+          cp -an built_fs/system/lib64/* stock_fs/system/lib64/ 2>/dev/null || true
           
-          # 抽出したOrangeFoxパーツだけをcpio化して、純正の2階(stock_unpacked/vendor_ramdisk01)の末尾に連結！
-          cd hybrid_overlay
-          find . | cpio -o -H newc | gzip -9 > ../fox_addon.gz
+          # 4. 純正と同じ lz4 -l 形式で再圧縮
+          cd stock_fs
+          find . | cpio -o -H newc | lz4 -l -12 > ../true_hybrid_recovery.lz4
           cd ..
-          cat stock_unpacked/vendor_ramdisk01 fox_addon.gz > hybrid_recovery_ramdisk.img
           
-          # 純正1階 + ハイブリッド2階を64MB＋AVBフッター付きで出力！
+          # 5. 純正1階 + 真・合体2階 + 64MB AVBフッターでパッケージ化！
           mkbootimg \
             --header_version 4 \
             --pagesize 0x00001000 \
@@ -76,22 +82,22 @@ jobs:
             --vendor_ramdisk_fragment stock_unpacked/vendor_ramdisk00 \
             --ramdisk_type RECOVERY \
             --ramdisk_name "recovery" \
-            --vendor_ramdisk_fragment hybrid_recovery_ramdisk.img \
-            --vendor_boot final_out/hybrid_vendor_boot.img
+            --vendor_ramdisk_fragment true_hybrid_recovery.lz4 \
+            --vendor_boot final_out/true_hybrid_vendor_boot.img
 
           P1="https://"
           P2="android.googlesource"
           P3=".com/platform/external/avb"
           git clone --depth 1 "${P1}${P2}${P3}" avb_repo
           python3 avb_repo/avbtool.py add_hash_footer \
-            --image final_out/hybrid_vendor_boot.img \
+            --image final_out/true_hybrid_vendor_boot.img \
             --partition_name vendor_boot \
             --partition_size 67108864 \
             --algorithm SHA256_RSA4096 \
             --key avb_repo/test/data/testkey_rsa4096.pem
 
-      - name: Upload Hybrid vendor_boot
+      - name: Upload True Hybrid vendor_boot
         uses: actions/upload-artifact@v4
         with:
-          name: Hybrid-OrangeFox-Nothing3aLite
-          path: final_out/hybrid_vendor_boot.img
+          name: TrueHybrid-OrangeFox-Nothing3aLite
+          path: final_out/true_hybrid_vendor_boot.img
