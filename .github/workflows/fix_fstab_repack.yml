@@ -1,111 +1,28 @@
-name: Hybrid Stock+OrangeFox Repack (True Merge)
+name: Inspect Ramdisk Binaries
 on:
   workflow_dispatch:
-    inputs:
-      stock_url:
-        description: '純正vendor_boot.imgのURL (Releasesに置いてある場合は空欄)'
-        required: false
-        default: ''
-      built_url:
-        description: 'ビルドしたvendor_boot.imgのURL (Releasesに置いてある場合は空欄)'
-        required: false
-        default: ''
 
 jobs:
-  hybrid:
+  inspect:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
 
-      - name: Download Stock and Built vendor_boot
+      - name: Download and List Large Files
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          if [ -n "${{ github.event.inputs.stock_url }}" ]; then
-            curl -L "${{ github.event.inputs.stock_url }}" -o stock_vendor_boot.img
-          else
-            gh release download --pattern "stock_vendor_boot.img" -O stock_vendor_boot.img
-          fi
-          
-          if [ -n "${{ github.event.inputs.built_url }}" ]; then
-            curl -L "${{ github.event.inputs.built_url }}" -o built_vendor_boot.img
-          else
-            gh release download --pattern "vendor_boot.img" -O built_vendor_boot.img
-          fi
-
-      - name: True Merge Stock Ramdisk + OrangeFox Binary
-        run: |
-          sudo apt-get update && sudo apt-get install -y mkbootimg lz4 zstd gzip cpio python3 git
-          mkdir -p stock_unpacked built_unpacked stock_fs built_fs final_out
-          
+          gh release download --pattern "stock_vendor_boot.img" -O stock_vendor_boot.img
+          gh release download --pattern "vendor_boot.img" -O built_vendor_boot.img
+          sudo apt-get update && sudo apt-get install -y mkbootimg lz4 zstd gzip cpio
+          mkdir -p stock_unpacked built_unpacked stock_fs built_fs
           unpack_bootimg --boot_img stock_vendor_boot.img --out stock_unpacked
           unpack_bootimg --boot_img built_vendor_boot.img --out built_unpacked
           
-          # 1. 純正の2階を展開
-          cd stock_fs
-          (lz4 -dc ../stock_unpacked/vendor_ramdisk01 || gzip -dc ../stock_unpacked/vendor_ramdisk01 || zstd -dc ../stock_unpacked/vendor_ramdisk01) 2>/dev/null | cpio -idmv
-          cd ..
+          cd stock_fs && (lz4 -dc ../stock_unpacked/vendor_ramdisk01 || gzip -dc ../stock_unpacked/vendor_ramdisk01) 2>/dev/null | cpio -idm && cd ..
+          cd built_fs && (gzip -dc ../built_unpacked/vendor_ramdisk01 || lz4 -dc ../built_unpacked/vendor_ramdisk01) 2>/dev/null | cpio -idm && cd ..
           
-          # 2. ビルドしたOrangeFoxの2階を展開
-          cd built_fs
-          (gzip -dc ../built_unpacked/vendor_ramdisk01 || lz4 -dc ../built_unpacked/vendor_ramdisk01 || zstd -dc ../built_unpacked/vendor_ramdisk01) 2>/dev/null | cpio -idmv
-          cd ..
-          
-          # 3. ビルド版と純正版それぞれの recovery バイナリの正確なパスを自動検索して差し替え！
-          FOX_REC=$(find built_fs -type f -name "recovery" | head -n 1)
-          STOCK_REC=$(find stock_fs -type f -name "recovery" | head -n 1)
-          echo "Found OrangeFox recovery at: $FOX_REC"
-          echo "Found Stock recovery at: $STOCK_REC"
-          
-          rm -f "$STOCK_REC"
-          cp -af "$FOX_REC" "$STOCK_REC"
-          
-          # twres / FFiles / sbin / 不足ライブラリを純正側のルート階層へコピー
-          STOCK_ROOT=$(dirname $(dirname $(dirname "$STOCK_REC")))
-          echo "Target root dir: $STOCK_ROOT"
-          cp -af built_fs/twres "$STOCK_ROOT/" 2>/dev/null || true
-          cp -af built_fs/FFiles "$STOCK_ROOT/" 2>/dev/null || true
-          mkdir -p "$STOCK_ROOT/sbin" "$STOCK_ROOT/system/lib64"
-          cp -an built_fs/sbin/* "$STOCK_ROOT/sbin/" 2>/dev/null || true
-          find built_fs -path "*/lib64/*.so" -exec cp -an {} "$STOCK_ROOT/system/lib64/" \; 2>/dev/null || true
-          
-          # 4. 純正と同じ lz4 -l 形式で再圧縮
-          cd stock_fs
-          find . | cpio -o -H newc | lz4 -l -12 > ../true_hybrid_recovery.lz4
-          cd ..
-          
-          # 5. 純正1階 + 真・合体2階 + 64MB AVBフッターでパッケージ化！
-          mkbootimg \
-            --header_version 4 \
-            --pagesize 0x00001000 \
-            --base 0x3fff8000 \
-            --kernel_offset 0x00008000 \
-            --ramdisk_offset 0x26f08000 \
-            --tags_offset 0x07c88000 \
-            --dtb_offset 0x07c88000 \
-            --dtb stock_unpacked/dtb \
-            --vendor_cmdline "bootopt=64S3,32N2,64N2 log_buf_len=1M ignore_loglevel printk.devkmsg=on" \
-            --ramdisk_type PLATFORM \
-            --ramdisk_name "" \
-            --vendor_ramdisk_fragment stock_unpacked/vendor_ramdisk00 \
-            --ramdisk_type RECOVERY \
-            --ramdisk_name "recovery" \
-            --vendor_ramdisk_fragment true_hybrid_recovery.lz4 \
-            --vendor_boot final_out/true_hybrid_vendor_boot.img
-
-          P1="https://"
-          P2="android.googlesource"
-          P3=".com/platform/external/avb"
-          git clone --depth 1 "${P1}${P2}${P3}" avb_repo
-          python3 avb_repo/avbtool.py add_hash_footer \
-            --image final_out/true_hybrid_vendor_boot.img \
-            --partition_name vendor_boot \
-            --partition_size 67108864 \
-            --algorithm SHA256_RSA4096 \
-            --key avb_repo/test/data/testkey_rsa4096.pem
-
-      - name: Upload True Hybrid vendor_boot
-        uses: actions/upload-artifact@v4
-        with:
-          name: TrueHybrid-OrangeFox-Nothing3aLite
-          path: final_out/true_hybrid_vendor_boot.img
+          echo "=== STOCK_FS FILES (>100KB) ==="
+          find stock_fs -type f -size +100k -exec ls -lh {} +
+          echo "=== BUILT_FS FILES (>100KB) ==="
+          find built_fs -type f -size +100k -exec ls -lh {} +
