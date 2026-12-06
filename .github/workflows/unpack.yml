@@ -33,7 +33,7 @@ jobs:
       - name: Restore ccache
         uses: actions/cache@v4
         with:
-          path: ~/.ccache
+          path: ~/fox_build/out/.ccache
           key: ccache-fox-${{ github.event.inputs.fox_branch }}-${{ github.run_id }}
           restore-keys: |
             ccache-fox-${{ github.event.inputs.fox_branch }}-
@@ -125,6 +125,8 @@ jobs:
         run: |
           export USE_CCACHE=1
           export CCACHE_EXEC=/usr/bin/ccache
+          export CCACHE_DIR=/home/runner/fox_build/out/.ccache
+          mkdir -p "$CCACHE_DIR"
           ccache -M 5G
           cd ~/fox_build
           source build/envsetup.sh
