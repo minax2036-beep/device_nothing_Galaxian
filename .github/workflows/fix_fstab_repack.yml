@@ -41,7 +41,7 @@ jobs:
           unpack_bootimg --boot_img stock_vendor_boot.img --out stock_unpacked
           unpack_bootimg --boot_img built_vendor_boot.img --out built_unpacked
           
-          # 1. 純正の2階を展開（本物のinit.recovery.mt6878.rcとrecovery.fstabが入っている！）
+          # 1. 純正の2階を展開
           cd stock_fs
           (lz4 -dc ../stock_unpacked/vendor_ramdisk01 || gzip -dc ../stock_unpacked/vendor_ramdisk01 || zstd -dc ../stock_unpacked/vendor_ramdisk01) 2>/dev/null | cpio -idmv
           cd ..
@@ -51,15 +51,23 @@ jobs:
           (gzip -dc ../built_unpacked/vendor_ramdisk01 || lz4 -dc ../built_unpacked/vendor_ramdisk01 || zstd -dc ../built_unpacked/vendor_ramdisk01) 2>/dev/null | cpio -idmv
           cd ..
           
-          # 3. 純正の土台の上に、OrangeFoxの本体とUIテーマ・独自ライブラリだけを強制上書き！
-          # （純正の init, init.recovery.mt6878.rc, recovery.fstab, libfmt.so 等は絶対に上書きしない！）
-          rm -f stock_fs/system/bin/recovery
-          cp -af built_fs/system/bin/recovery stock_fs/system/bin/recovery
-          cp -af built_fs/twres stock_fs/ 2>/dev/null || true
-          cp -af built_fs/FFiles stock_fs/ 2>/dev/null || true
-          mkdir -p stock_fs/sbin stock_fs/system/lib64
-          cp -an built_fs/sbin/* stock_fs/sbin/ 2>/dev/null || true
-          cp -an built_fs/system/lib64/* stock_fs/system/lib64/ 2>/dev/null || true
+          # 3. ビルド版と純正版それぞれの recovery バイナリの正確なパスを自動検索して差し替え！
+          FOX_REC=$(find built_fs -type f -name "recovery" | head -n 1)
+          STOCK_REC=$(find stock_fs -type f -name "recovery" | head -n 1)
+          echo "Found OrangeFox recovery at: $FOX_REC"
+          echo "Found Stock recovery at: $STOCK_REC"
+          
+          rm -f "$STOCK_REC"
+          cp -af "$FOX_REC" "$STOCK_REC"
+          
+          # twres / FFiles / sbin / 不足ライブラリを純正側のルート階層へコピー
+          STOCK_ROOT=$(dirname $(dirname $(dirname "$STOCK_REC")))
+          echo "Target root dir: $STOCK_ROOT"
+          cp -af built_fs/twres "$STOCK_ROOT/" 2>/dev/null || true
+          cp -af built_fs/FFiles "$STOCK_ROOT/" 2>/dev/null || true
+          mkdir -p "$STOCK_ROOT/sbin" "$STOCK_ROOT/system/lib64"
+          cp -an built_fs/sbin/* "$STOCK_ROOT/sbin/" 2>/dev/null || true
+          find built_fs -path "*/lib64/*.so" -exec cp -an {} "$STOCK_ROOT/system/lib64/" \; 2>/dev/null || true
           
           # 4. 純正と同じ lz4 -l 形式で再圧縮
           cd stock_fs
