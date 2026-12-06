@@ -1,4 +1,4 @@
-name: Fix fstab & Repack vendor_boot
+name: Fix fstab & init.rc & Repack vendor_boot
 on:
   workflow_dispatch:
     inputs:
@@ -23,7 +23,7 @@ jobs:
             gh release download --pattern "vendor_boot.img" -O built_vendor_boot.img
           fi
 
-      - name: Patch recovery.fstab and Repack (No first_stage_mount)
+      - name: Patch recovery.fstab, init.recovery.mt6878.rc and Repack
         run: |
           sudo apt-get update && sudo apt-get install -y mkbootimg lz4 zstd gzip cpio
           mkdir -p built_unpacked ramdisk_rec final_out
@@ -34,8 +34,7 @@ jobs:
           cd ramdisk_rec
           (gzip -dc ../built_unpacked/vendor_ramdisk01 || lz4 -dc ../built_unpacked/vendor_ramdisk01 || zstd -dc ../built_unpacked/vendor_ramdisk01) 2>/dev/null | cpio -idmv
           
-          # first_stage_mount を外した5列形式 (5 fields) の recovery.fstab を作成
-          # これにより純正initの動的リンク衝突(fmt::v7)を回避しつつ、OrangeFoxのfstabチェックを100%通過する
+          # 1. 正しい5列形式 (5 fields) の recovery.fstab を作成
           mkdir -p system/etc
           cat << 'EOF' > system/etc/recovery.fstab
           #<src>                                          <mnt_point>            <type>  <mnt_flags and options>                                                                                                      <fs_mgr_flags>
@@ -51,6 +50,48 @@ jobs:
           /dev/block/by-name/vbmeta_vendor                /vbmeta_vendor         emmc    defaults                                                                                                                     defaults,slotselect
           /dev/block/by-name/persist                      /mnt/vendor/persist    ext4    noatime,nosuid,nodev,noauto_da_alloc,commit=1,nodelalloc                                                                   wait,check,formattable
           EOF
+
+          # 2. MT6878 (11201000.usb0) 用の init.recovery.mt6878.rc を作成して ConfigFS ADB と DRM 権限を有効化！
+          cat << 'EOF' > init.recovery.mt6878.rc
+          on init
+              setprop sys.usb.configfs 1
+              setprop sys.usb.controller "11201000.usb0"
+              setprop sys.usb.ffs.aio_compat 1
+
+          on fs && property:sys.usb.configfs=1
+              mkdir /config
+              mount configfs none /config
+              mkdir /config/usb_gadget/g1 0770 shell shell
+              write /config/usb_gadget/g1/idVendor 0x18d1
+              write /config/usb_gadget/g1/idProduct 0xd001
+              mkdir /config/usb_gadget/g1/strings/0x409 0770
+              write /config/usb_gadget/g1/strings/0x409/serialnumber ${ro.serialno}
+              write /config/usb_gadget/g1/strings/0x409/manufacturer "Nothing"
+              write /config/usb_gadget/g1/strings/0x409/product "Phone (3a) Lite"
+              mkdir /config/usb_gadget/g1/configs/b.1 0777 shell shell
+              mkdir /config/usb_gadget/g1/configs/b.1/strings/0x409 0770 shell shell
+              mkdir /config/usb_gadget/g1/functions/ffs.adb
+              mkdir /dev/usb-ffs 0775 shell shell
+              mkdir /dev/usb-ffs/adb 0770 shell shell
+              mount functionfs adb /dev/usb-ffs/adb uid=2000,gid=2000
+
+          on property:sys.usb.config=adb && property:sys.usb.configfs=1
+              start adbd
+
+          on property:sys.usb.ffs.ready=1 && property:sys.usb.config=adb && property:sys.usb.configfs=1
+              write /config/usb_gadget/g1/configs/b.1/strings/0x409/configuration "adb"
+              rm /config/usb_gadget/g1/configs/b.1/f1
+              symlink /config/usb_gadget/g1/functions/ffs.adb /config/usb_gadget/g1/configs/b.1/f1
+              write /config/usb_gadget/g1/UDC ${sys.usb.controller}
+              setprop sys.usb.state ${sys.usb.config}
+
+          on boot
+              chmod 0666 /dev/dri/card0
+              chmod 0666 /dev/graphics/fb0
+              setprop ro.adb.secure 0
+              setprop service.adb.root 1
+          EOF
+          chmod 0750 init.recovery.mt6878.rc
           
           # 元と同じ gzip 形式で再圧縮
           find . | cpio -o -H newc | gzip -9 > ../new_recovery_ramdisk.gz
@@ -78,5 +119,5 @@ jobs:
       - name: Upload Fixed vendor_boot
         uses: actions/upload-artifact@v4
         with:
-          name: Fixed-OrangeFox-Nothing3aLite-v2
+          name: Fixed-OrangeFox-Nothing3aLite-v3
           path: final_out/fixed_vendor_boot.img
