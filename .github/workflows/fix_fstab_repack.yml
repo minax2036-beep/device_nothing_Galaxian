@@ -30,11 +30,12 @@ jobs:
           
           unpack_bootimg --boot_img built_vendor_boot.img --out built_unpacked
           
-          # 2階のrecovery ramdiskを圧縮形式を自動判定して展開 (gzip / lz4 / zstd対応)
+          # 2階のrecovery ramdiskを展開
           cd ramdisk_rec
           (gzip -dc ../built_unpacked/vendor_ramdisk01 || lz4 -dc ../built_unpacked/vendor_ramdisk01 || zstd -dc ../built_unpacked/vendor_ramdisk01) 2>/dev/null | cpio -idmv
           
-          # 正しい5列形式 (5 fields) の recovery.fstab を作成
+          # 正しい5列形式 (5 fields) の recovery.fstab を system/etc/ に配置
+          mkdir -p system/etc
           cat << 'EOF' > system/etc/recovery.fstab
           #<src>                                          <mnt_point>            <type>  <mnt_flags and options>                                                                                                      <fs_mgr_flags>
           system                                          /system                ext4    ro,barrier=1                                                                                                                 wait,slotselect,avb=vbmeta_system,logical,first_stage_mount
@@ -59,10 +60,6 @@ jobs:
           /dev/block/by-name/vbmeta_vendor                /vbmeta_vendor         emmc    defaults                                                                                                                     defaults,slotselect
           /dev/block/by-name/persist                      /mnt/vendor/persist    ext4    noatime,nosuid,nodev,noauto_da_alloc,commit=1,nodelalloc                                                                   wait,check,formattable
           EOF
-          
-          if [ ! -L etc/recovery.fstab ]; then
-            cp system/etc/recovery.fstab etc/recovery.fstab
-          fi
           
           # 再圧縮 (lz4 legacy形式)
           find . | cpio -o -H newc | lz4 -l -12 > ../new_recovery_ramdisk.lz4
