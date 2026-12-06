@@ -25,14 +25,14 @@ jobs:
 
       - name: Patch recovery.fstab and Repack
         run: |
-          sudo apt-get update && sudo apt-get install -y mkbootimg lz4 cpio
+          sudo apt-get update && sudo apt-get install -y mkbootimg lz4 zstd gzip cpio
           mkdir -p built_unpacked ramdisk_rec final_out
           
           unpack_bootimg --boot_img built_vendor_boot.img --out built_unpacked
           
-          # 2階のrecovery ramdiskを展開
+          # 2階のrecovery ramdiskを圧縮形式を自動判定して展開 (gzip / lz4 / zstd対応)
           cd ramdisk_rec
-          lz4 -dc ../built_unpacked/vendor_ramdisk01 | cpio -idmv
+          (gzip -dc ../built_unpacked/vendor_ramdisk01 || lz4 -dc ../built_unpacked/vendor_ramdisk01 || zstd -dc ../built_unpacked/vendor_ramdisk01) 2>/dev/null | cpio -idmv
           
           # 正しい5列形式 (5 fields) の recovery.fstab を作成
           cat << 'EOF' > system/etc/recovery.fstab
@@ -60,12 +60,11 @@ jobs:
           /dev/block/by-name/persist                      /mnt/vendor/persist    ext4    noatime,nosuid,nodev,noauto_da_alloc,commit=1,nodelalloc                                                                   wait,check,formattable
           EOF
           
-          # 念のため /etc/recovery.fstab が実体ファイルの場合も上書き
           if [ ! -L etc/recovery.fstab ]; then
             cp system/etc/recovery.fstab etc/recovery.fstab
           fi
           
-          # 再圧縮 (lz4 legacy形式はAndroidブートローダー標準の -l オプション)
+          # 再圧縮 (lz4 legacy形式)
           find . | cpio -o -H newc | lz4 -l -12 > ../new_recovery_ramdisk.lz4
           cd ..
           
