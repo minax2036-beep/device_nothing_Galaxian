@@ -1,0 +1,34 @@
+name: Verify Built vendor_boot
+on:
+  workflow_dispatch:
+    inputs:
+      download_url:
+        description: 'ビルドしたvendor_boot.imgの直リンクURL (GitHub Releasesを使う場合は空欄)'
+        required: false
+        default: ''
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Download Built vendor_boot
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if [ -n "${{ github.event.inputs.download_url }}" ]; then
+            curl -L "${{ github.event.inputs.download_url }}" -o built_vendor_boot.img
+          else
+            gh release download --pattern "vendor_boot.img" -O built_vendor_boot.img
+          fi
+          ls -lh built_vendor_boot.img
+
+      - name: Unpack and Print Header Info
+        run: |
+          sudo apt-get update && sudo apt-get install -y mkbootimg
+          mkdir -p verified_out
+          echo "=========================================="
+          echo "=== BUILT VENDOR_BOOT HEADER INFO ==="
+          echo "=========================================="
+          unpack_bootimg --boot_img built_vendor_boot.img --out verified_out
+          echo "=========================================="
+          ls -la verified_out
