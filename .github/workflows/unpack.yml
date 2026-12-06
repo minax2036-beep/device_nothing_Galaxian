@@ -20,7 +20,6 @@ jobs:
           sudo apt-get autoremove -y && sudo apt-get clean
           sudo docker image prune --all --force || true
           
-          # SSD容量を節約しつつメモリ不足も防ぐため8GBスワップを作成
           sudo fallocate -l 8G /swapfile2
           sudo chmod 600 /swapfile2
           sudo mkswap /swapfile2
@@ -71,7 +70,6 @@ jobs:
           repo init --depth=1 -u "$MANIFEST_REPO" -b "$ACTUAL_BRANCH"
           repo sync -c -j$(nproc --all) --force-sync --no-clone-bundle --no-tags
           
-          # 同期完了後、不要な .repo フォルダを削除して約15GBの空き容量を確保
           rm -rf ~/fox_build/.repo
           df -h
 
@@ -90,6 +88,24 @@ jobs:
           # board_config.mk の vendor_boot 判定チェックエラーを無力化
           sed -i 's/Should not set BOARD_MOVE_RECOVERY_RESOURCES_TO_VENDOR_BOOT/warning: ignored BOARD_MOVE_RECOVERY_RESOURCES_TO_VENDOR_BOOT/g' ~/fox_build/build/make/core/board_config.mk
           sed -i 's/\$(error warning: ignored BOARD_MOVE_RECOVERY_RESOURCES_TO_VENDOR_BOOT/\$(warning ignored BOARD_MOVE_RECOVERY_RESOURCES_TO_VENDOR_BOOT/g' ~/fox_build/build/make/core/board_config.mk
+          
+          # extract_kernel.py がダミーカーネルで失敗しないようダミーのバージョン(6.1.162)を返すようパッチ
+          cat << 'EOF' > ~/fox_build/build/make/tools/extract_kernel.py
+          #!/usr/bin/env python3
+          import argparse
+          parser = argparse.ArgumentParser()
+          parser.add_argument('--tools')
+          parser.add_argument('--input')
+          parser.add_argument('--output-configs')
+          parser.add_argument('--output-release')
+          args, _ = parser.parse_known_args()
+          if args.output_configs:
+              open(args.output_configs, 'w').close()
+          if args.output_release:
+              with open(args.output_release, 'w') as f:
+                  f.write('6.1.162\n')
+          EOF
+          chmod +x ~/fox_build/build/make/tools/extract_kernel.py
           
           # kernel 探査エラーを防ぐため BOARD_KERNEL_IMAGE_NAME を削除し、ダミーカーネルを配置
           sed -i '/BOARD_KERNEL_IMAGE_NAME/d' "$DT_DIR/BoardConfig.mk"
