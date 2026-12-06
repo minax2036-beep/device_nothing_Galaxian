@@ -1,0 +1,95 @@
+name: Fix fstab & Repack vendor_boot
+on:
+  workflow_dispatch:
+    inputs:
+      built_url:
+        description: 'ビルドしたvendor_boot.imgのURL (Releasesに置いてある場合は空欄)'
+        required: false
+        default: ''
+
+jobs:
+  repack:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Download Built vendor_boot
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if [ -n "${{ github.event.inputs.built_url }}" ]; then
+            curl -L "${{ github.event.inputs.built_url }}" -o built_vendor_boot.img
+          else
+            gh release download --pattern "vendor_boot.img" -O built_vendor_boot.img
+          fi
+
+      - name: Patch recovery.fstab and Repack
+        run: |
+          sudo apt-get update && sudo apt-get install -y mkbootimg lz4 cpio
+          mkdir -p built_unpacked ramdisk_rec final_out
+          
+          unpack_bootimg --boot_img built_vendor_boot.img --out built_unpacked
+          
+          # 2階のrecovery ramdiskを展開
+          cd ramdisk_rec
+          lz4 -dc ../built_unpacked/vendor_ramdisk01 | cpio -idmv
+          
+          # 正しい5列形式 (5 fields) の recovery.fstab を作成
+          cat << 'EOF' > system/etc/recovery.fstab
+          #<src>                                          <mnt_point>            <type>  <mnt_flags and options>                                                                                                      <fs_mgr_flags>
+          system                                          /system                ext4    ro,barrier=1                                                                                                                 wait,slotselect,avb=vbmeta_system,logical,first_stage_mount
+          system                                          /system                erofs   ro                                                                                                                           wait,slotselect,avb=vbmeta_system,logical,first_stage_mount
+          system_ext                                      /system_ext            ext4    ro,barrier=1                                                                                                                 wait,slotselect,avb=vbmeta_system,logical,first_stage_mount
+          system_ext                                      /system_ext            erofs   ro                                                                                                                           wait,slotselect,avb=vbmeta_system,logical,first_stage_mount
+          vendor                                          /vendor                ext4    ro,barrier=1                                                                                                                 wait,slotselect,avb,logical,first_stage_mount
+          vendor                                          /vendor                erofs   ro                                                                                                                           wait,slotselect,avb,logical,first_stage_mount
+          product                                         /product               ext4    ro,barrier=1                                                                                                                 wait,slotselect,avb,logical,first_stage_mount
+          product                                         /product               erofs   ro                                                                                                                           wait,slotselect,avb,logical,first_stage_mount
+          odm                                             /odm                   ext4    ro,barrier=1                                                                                                                 wait,slotselect,avb,logical,first_stage_mount
+          odm                                             /odm                   erofs   ro                                                                                                                           wait,slotselect,avb,logical,first_stage_mount
+          /dev/block/by-name/metadata                     /metadata              ext4    noatime,nosuid,nodev,discard                                                                                                 wait,check,formattable,first_stage_mount
+          /dev/block/by-name/userdata                     /data                  f2fs    noatime,nosuid,nodev,discard,noflush_merge,fsync_mode=nobarrier,reserve_root=134217,resgid=1065,inlinecrypt                 wait,check,formattable,quota,reservedsize=128m,latemount,resize,checkpoint=fs,fileencryption=aes-256-xts:aes-256-cts:v2+inlinecrypt_optimized,keydirectory=/metadata/vold/metadata_encryption
+          /dev/block/by-name/misc                         /misc                  emmc    defaults                                                                                                                     defaults
+          /dev/block/by-name/boot                         /boot                  emmc    defaults                                                                                                                     first_stage_mount,nofail,slotselect
+          /dev/block/by-name/init_boot                    /init_boot             emmc    defaults                                                                                                                     first_stage_mount,nofail,slotselect
+          /dev/block/by-name/vendor_boot                  /vendor_boot           emmc    defaults                                                                                                                     first_stage_mount,nofail,slotselect
+          /dev/block/by-name/dtbo                         /dtbo                  emmc    defaults                                                                                                                     defaults,slotselect
+          /dev/block/by-name/vbmeta                       /vbmeta                emmc    defaults                                                                                                                     defaults,slotselect
+          /dev/block/by-name/vbmeta_system                /vbmeta_system         emmc    defaults                                                                                                                     defaults,slotselect
+          /dev/block/by-name/vbmeta_vendor                /vbmeta_vendor         emmc    defaults                                                                                                                     defaults,slotselect
+          /dev/block/by-name/persist                      /mnt/vendor/persist    ext4    noatime,nosuid,nodev,noauto_da_alloc,commit=1,nodelalloc                                                                   wait,check,formattable
+          EOF
+          
+          # 念のため /etc/recovery.fstab が実体ファイルの場合も上書き
+          if [ ! -L etc/recovery.fstab ]; then
+            cp system/etc/recovery.fstab etc/recovery.fstab
+          fi
+          
+          # 再圧縮 (lz4 legacy形式はAndroidブートローダー標準の -l オプション)
+          find . | cpio -o -H newc | lz4 -l -12 > ../new_recovery_ramdisk.lz4
+          cd ..
+          
+          # 純正1階 + パッチ済み2階を純正と完全一致のヘッダで結合
+          mkbootimg \
+            --header_version 4 \
+            --pagesize 0x00001000 \
+            --base 0x3fff8000 \
+            --kernel_offset 0x00008000 \
+            --ramdisk_offset 0x26f08000 \
+            --tags_offset 0x07c88000 \
+            --dtb_offset 0x07c88000 \
+            --dtb prebuilt/dtb.img \
+            --vendor_cmdline "bootopt=64S3,32N2,64N2 log_buf_len=1M ignore_loglevel printk.devkmsg=on" \
+            --ramdisk_type PLATFORM \
+            --ramdisk_name "" \
+            --vendor_ramdisk_fragment prebuilt/vendor_ramdisk_platform.img \
+            --ramdisk_type RECOVERY \
+            --ramdisk_name "recovery" \
+            --vendor_ramdisk_fragment new_recovery_ramdisk.lz4 \
+            --vendor_boot final_out/fixed_vendor_boot.img
+
+      - name: Upload Fixed vendor_boot
+        uses: actions/upload-artifact@v4
+        with:
+          name: Fixed-OrangeFox-Nothing3aLite
+          path: final_out/fixed_vendor_boot.img
