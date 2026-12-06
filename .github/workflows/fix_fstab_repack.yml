@@ -1,100 +1,66 @@
-name: Overlay Repack with AVB Footer
+name: Hybrid Stock+OrangeFox Repack
 on:
   workflow_dispatch:
     inputs:
+      stock_url:
+        description: '純正vendor_boot.imgのURL (Releasesに置いてある場合は空欄)'
+        required: false
+        default: ''
       built_url:
         description: 'ビルドしたvendor_boot.imgのURL (Releasesに置いてある場合は空欄)'
         required: false
         default: ''
 
 jobs:
-  repack:
+  hybrid:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
 
-      - name: Download Built vendor_boot
+      - name: Download Stock and Built vendor_boot
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
+          if [ -n "${{ github.event.inputs.stock_url }}" ]; then
+            curl -L "${{ github.event.inputs.stock_url }}" -o stock_vendor_boot.img
+          else
+            gh release download --pattern "stock_vendor_boot.img" -O stock_vendor_boot.img
+          fi
+          
           if [ -n "${{ github.event.inputs.built_url }}" ]; then
             curl -L "${{ github.event.inputs.built_url }}" -o built_vendor_boot.img
           else
             gh release download --pattern "vendor_boot.img" -O built_vendor_boot.img
           fi
 
-      - name: Repack and Add AVB Hash Footer (64MB)
+      - name: Build Hybrid Recovery Ramdisk & Repack
         run: |
           sudo apt-get update && sudo apt-get install -y mkbootimg lz4 zstd gzip cpio python3 git
-          mkdir -p built_unpacked overlay_dir final_out
+          mkdir -p stock_unpacked built_unpacked built_fs hybrid_overlay final_out
           
+          unpack_bootimg --boot_img stock_vendor_boot.img --out stock_unpacked
           unpack_bootimg --boot_img built_vendor_boot.img --out built_unpacked
           
-          # 1. オーバーレイ用ファイルを作成
-          mkdir -p overlay_dir/system/etc
-          cat << 'EOF' > overlay_dir/system/etc/recovery.fstab
-          #<src>                                          <mnt_point>            <type>  <mnt_flags and options>                                                                                                      <fs_mgr_flags>
-          /dev/block/by-name/metadata                     /metadata              ext4    noatime,nosuid,nodev,discard                                                                                                 wait,check,formattable
-          /dev/block/by-name/userdata                     /data                  f2fs    noatime,nosuid,nodev,discard,noflush_merge,fsync_mode=nobarrier,reserve_root=134217,resgid=1065,inlinecrypt                 wait,check,formattable,quota,reservedsize=128m,latemount,checkpoint=fs,fileencryption=aes-256-xts:aes-256-cts:v2+inlinecrypt_optimized,keydirectory=/metadata/vold/metadata_encryption
-          /dev/block/by-name/misc                         /misc                  emmc    defaults                                                                                                                     defaults
-          /dev/block/by-name/boot                         /boot                  emmc    defaults                                                                                                                     defaults,slotselect
-          /dev/block/by-name/init_boot                    /init_boot             emmc    defaults                                                                                                                     defaults,slotselect
-          /dev/block/by-name/vendor_boot                  /vendor_boot           emmc    defaults                                                                                                                     defaults,slotselect
-          /dev/block/by-name/dtbo                         /dtbo                  emmc    defaults                                                                                                                     defaults,slotselect
-          /dev/block/by-name/vbmeta                       /vbmeta                emmc    defaults                                                                                                                     defaults,slotselect
-          /dev/block/by-name/vbmeta_system                /vbmeta_system         emmc    defaults                                                                                                                     defaults,slotselect
-          /dev/block/by-name/vbmeta_vendor                /vbmeta_vendor         emmc    defaults                                                                                                                     defaults,slotselect
-          /dev/block/by-name/persist                      /mnt/vendor/persist    ext4    noatime,nosuid,nodev,noauto_da_alloc,commit=1,nodelalloc                                                                   wait,check,formattable
-          EOF
-
-          cat << 'EOF' > overlay_dir/init.recovery.mt6878.rc
-          on init
-              setprop sys.usb.configfs 1
-              setprop sys.usb.controller "11201000.usb0"
-              setprop sys.usb.ffs.aio_compat 1
-
-          on fs && property:sys.usb.configfs=1
-              mkdir /config
-              mount configfs none /config
-              mkdir /config/usb_gadget/g1 0770 shell shell
-              write /config/usb_gadget/g1/idVendor 0x18d1
-              write /config/usb_gadget/g1/idProduct 0xd001
-              mkdir /config/usb_gadget/g1/strings/0x409 0770
-              write /config/usb_gadget/g1/strings/0x409/serialnumber ${ro.serialno}
-              write /config/usb_gadget/g1/strings/0x409/manufacturer "Nothing"
-              write /config/usb_gadget/g1/strings/0x409/product "Phone (3a) Lite"
-              mkdir /config/usb_gadget/g1/configs/b.1 0777 shell shell
-              mkdir /config/usb_gadget/g1/configs/b.1/strings/0x409 0770 shell shell
-              mkdir /config/usb_gadget/g1/functions/ffs.adb
-              mkdir /dev/usb-ffs 0775 shell shell
-              mkdir /dev/usb-ffs/adb 0770 shell shell
-              mount functionfs adb /dev/usb-ffs/adb uid=2000,gid=2000
-
-          on property:sys.usb.config=adb && property:sys.usb.configfs=1
-              start adbd
-
-          on property:sys.usb.ffs.ready=1 && property:sys.usb.config=adb && property:sys.usb.configfs=1
-              write /config/usb_gadget/g1/configs/b.1/strings/0x409/configuration "adb"
-              rm /config/usb_gadget/g1/configs/b.1/f1
-              symlink /config/usb_gadget/g1/functions/ffs.adb /config/usb_gadget/g1/configs/b.1/f1
-              write /config/usb_gadget/g1/UDC ${sys.usb.controller}
-              setprop sys.usb.state ${sys.usb.config}
-
-          on boot
-              chmod 0666 /dev/dri/card0
-              chmod 0666 /dev/graphics/fb0
-              setprop ro.adb.secure 0
-              setprop service.adb.root 1
-              setprop sys.usb.config adb
-          EOF
-          chmod 0750 overlay_dir/init.recovery.mt6878.rc
-          
-          cd overlay_dir
-          find . | cpio -o -H newc | gzip -9 > ../overlay.gz
+          # ビルドしたOrangeFoxの2階を展開して、OrangeFox本体とUIテーマ・独自バイナリだけを取り出す
+          cd built_fs
+          (gzip -dc ../built_unpacked/vendor_ramdisk01 || lz4 -dc ../built_unpacked/vendor_ramdisk01 || zstd -dc ../built_unpacked/vendor_ramdisk01) 2>/dev/null | cpio -idmv
           cd ..
-          cat built_unpacked/vendor_ramdisk01 overlay.gz > merged_recovery_ramdisk.gz
           
-          # 2. vendor_boot を生成
+          mkdir -p hybrid_overlay/system/bin hybrid_overlay/system/lib64 hybrid_overlay/sbin
+          # OrangeFox のリカバリバイナリとテーマ(twres)・magiskboot等を抽出（純正initとfstabは絶対に壊さない！）
+          cp -af built_fs/system/bin/recovery hybrid_overlay/system/bin/ 2>/dev/null || true
+          cp -af built_fs/twres hybrid_overlay/ 2>/dev/null || true
+          cp -af built_fs/FFiles hybrid_overlay/ 2>/dev/null || true
+          cp -af built_fs/sbin/* hybrid_overlay/sbin/ 2>/dev/null || true
+          cp -an built_fs/system/lib64/* hybrid_overlay/system/lib64/ 2>/dev/null || true
+          
+          # 抽出したOrangeFoxパーツだけをcpio化して、純正の2階(stock_unpacked/vendor_ramdisk01)の末尾に連結！
+          cd hybrid_overlay
+          find . | cpio -o -H newc | gzip -9 > ../fox_addon.gz
+          cd ..
+          cat stock_unpacked/vendor_ramdisk01 fox_addon.gz > hybrid_recovery_ramdisk.img
+          
+          # 純正1階 + ハイブリッド2階を64MB＋AVBフッター付きで出力！
           mkbootimg \
             --header_version 4 \
             --pagesize 0x00001000 \
@@ -103,32 +69,29 @@ jobs:
             --ramdisk_offset 0x26f08000 \
             --tags_offset 0x07c88000 \
             --dtb_offset 0x07c88000 \
-            --dtb prebuilt/dtb.img \
+            --dtb stock_unpacked/dtb \
             --vendor_cmdline "bootopt=64S3,32N2,64N2 log_buf_len=1M ignore_loglevel printk.devkmsg=on" \
             --ramdisk_type PLATFORM \
             --ramdisk_name "" \
-            --vendor_ramdisk_fragment prebuilt/vendor_ramdisk_platform.img \
+            --vendor_ramdisk_fragment stock_unpacked/vendor_ramdisk00 \
             --ramdisk_type RECOVERY \
             --ramdisk_name "recovery" \
-            --vendor_ramdisk_fragment merged_recovery_ramdisk.gz \
-            --vendor_boot final_out/avb_vendor_boot.img
+            --vendor_ramdisk_fragment hybrid_recovery_ramdisk.img \
+            --vendor_boot final_out/hybrid_vendor_boot.img
 
-          # 3. avbtool を取得して 64MB (67108864 bytes) の AVB Hash Footer を付与！
           P1="https://"
           P2="android.googlesource"
           P3=".com/platform/external/avb"
           git clone --depth 1 "${P1}${P2}${P3}" avb_repo
           python3 avb_repo/avbtool.py add_hash_footer \
-            --image final_out/avb_vendor_boot.img \
+            --image final_out/hybrid_vendor_boot.img \
             --partition_name vendor_boot \
             --partition_size 67108864 \
             --algorithm SHA256_RSA4096 \
             --key avb_repo/test/data/testkey_rsa4096.pem
-          
-          ls -lh final_out/avb_vendor_boot.img
 
-      - name: Upload AVB Signed vendor_boot
+      - name: Upload Hybrid vendor_boot
         uses: actions/upload-artifact@v4
         with:
-          name: AVB-OrangeFox-Nothing3aLite
-          path: final_out/avb_vendor_boot.img
+          name: Hybrid-OrangeFox-Nothing3aLite
+          path: final_out/hybrid_vendor_boot.img
